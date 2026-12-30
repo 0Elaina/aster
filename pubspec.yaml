@@ -1,0 +1,57 @@
+name: aster
+description: "A local-first cross-platform password manager with zero-knowledge LAN sync."
+repository: https://github.com/0Elaina/aster
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^3.1.0
+  riverpod_annotation: ^4.0.0
+  go_router: ^18.2.1
+  freezed_annotation: ^3.1.0
+  json_annotation: ^4.9.0
+  drift: ^2.31.0
+  sqlite3: ^3.5.2
+  path_provider: ^2.1.6
+  path: ^1.9.1
+  sodium: ^4.0.4
+  uuid: ^4.7.0
+  local_auth: ^3.0.4
+  flutter_secure_storage: ^11.2.0
+  bonsoir: ^7.1.5
+  shelf: ^1.4.3
+  shelf_router: ^1.1.5
+  dio: ^5.12.0
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^7.5.1
+  file_picker: ^13.6.3
+  csv: ^9.0.0
+  window_manager: ^0.5.2
+  logger: ^2.8.0
+  flex_color_scheme: ^8.4.0
+  flutter_animate: ^4.5.2
+  animations: ^3.0.0
+  figma_squircle: ^0.6.3
+  phosphoricons_flutter: ^1.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  build_runner: ^2.15.1
+  riverpod_generator: ^4.0.0+1
+  drift_dev: ^2.31.0
+  freezed: ^3.2.3
+  json_serializable: ^6.11.2
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlite3mc
+
+flutter:
+  uses-material-design: true

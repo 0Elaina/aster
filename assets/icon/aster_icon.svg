@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="aster_silver_0" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#64748B"/>
+    </linearGradient>
+    <linearGradient id="aster_silver_1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#64748B"/>
+    </linearGradient>
+    <linearGradient id="aster_cobalt_2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <mask id="aster_mask_0" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="white"/>
+      <g transform="translate(512,512) rotate(120) translate(88,0)">
+        <rect x="-96" y="-402" width="192" height="426" rx="96" fill="black"/>
+      </g>
+    </mask>
+    <mask id="aster_mask_1" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="white"/>
+      <g transform="translate(512,512) rotate(240) translate(88,0)">
+        <rect x="-96" y="-402" width="192" height="426" rx="96" fill="black"/>
+      </g>
+    </mask>
+    <mask id="aster_mask_2" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="white"/>
+      <g transform="translate(512,512) rotate(0) translate(88,0)">
+        <rect x="-96" y="-402" width="192" height="426" rx="96" fill="black"/>
+      </g>
+    </mask>
+  </defs>
+  <g mask="url(#aster_mask_0)">
+    <g transform="translate(512,512) rotate(0) translate(88,0)">
+      <rect x="-74" y="-380" width="148" height="760" rx="74" fill="url(#aster_silver_0)"/>
+    </g>
+  </g>
+  <g mask="url(#aster_mask_1)">
+    <g transform="translate(512,512) rotate(120) translate(88,0)">
+      <rect x="-74" y="-380" width="148" height="760" rx="74" fill="url(#aster_silver_1)"/>
+    </g>
+  </g>
+  <g mask="url(#aster_mask_2)">
+    <g transform="translate(512,512) rotate(240) translate(88,0)">
+      <rect x="-74" y="-380" width="148" height="760" rx="74" fill="url(#aster_cobalt_2)"/>
+    </g>
+  </g>
+</svg>
