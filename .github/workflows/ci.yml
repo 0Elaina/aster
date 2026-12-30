@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -32,7 +32,7 @@ jobs:
           cache: true
 
       - name: Cache native build hooks (sodium & sqlite3mc)
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .dart_tool/hooks_runner
           key: ${{ runner.os }}-hooks-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
@@ -57,7 +57,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -67,7 +67,7 @@ jobs:
           cache: true
 
       - name: Cache native build hooks (sodium & sqlite3mc)
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .dart_tool/hooks_runner
           key: ${{ runner.os }}-hooks-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
@@ -86,10 +86,10 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -103,7 +103,7 @@ jobs:
           cache: true
 
       - name: Cache native build hooks (sodium & sqlite3mc)
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .dart_tool/hooks_runner
           key: ${{ runner.os }}-android-hooks-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
