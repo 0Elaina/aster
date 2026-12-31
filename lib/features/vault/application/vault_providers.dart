@@ -76,7 +76,11 @@ final vaultPasswordHistoryStoreProvider = Provider<VaultPasswordHistoryStore>((
 });
 
 final vaultTagRepositoryProvider = Provider<VaultTagRepository>((ref) {
-  return VaultTagRepository(db: ref.watch(appDatabaseProvider));
+  return VaultTagRepository(
+    db: ref.watch(appDatabaseProvider),
+    contentHasher: ref.watch(vaultContentHasherProvider),
+    deviceId: ref.watch(deviceIdProvider),
+  );
 });
 
 final vaultItemRepositoryProvider = Provider<VaultItemRepository>((ref) {
@@ -106,11 +110,8 @@ final vaultAllItemsStreamProvider = StreamProvider<List<VaultItem>>((ref) {
   return ref.watch(vaultItemRepositoryProvider).watchAllVisibleItems();
 });
 
-final vaultPasswordHistoryProvider =
-    StreamProvider.family<List<VaultPasswordHistoryEntry>, String>((
-      ref,
-      itemId,
-    ) {
+final vaultPasswordHistoryProvider = StreamProvider.autoDispose
+    .family<List<VaultPasswordHistoryEntry>, String>((ref, itemId) {
       return ref.watch(vaultPasswordHistoryStoreProvider).watchByItem(itemId);
     });
 

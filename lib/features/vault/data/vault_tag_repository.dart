@@ -5,18 +5,23 @@ import '../../../core/database/app_database.dart';
 import '../../../core/error/app_error_code.dart';
 import '../../../core/error/app_exception.dart';
 import '../domain/vault_constants.dart';
+import '../domain/vault_content_hasher.dart';
 import '../domain/vault_tag.dart';
 import 'vault_codec.dart';
 
-/// 标签仓储: 管理纯多标签生命周期与有效条目计数
+/// 标签仓储: 管理纯多标签生命周期、有效条目计数与删标签同步指纹一致性
 class VaultTagRepository {
   VaultTagRepository({
     required this._db,
+    required this._contentHasher,
+    required this._deviceId,
     this._uuid = const Uuid(),
     DateTime Function()? nowProvider,
   }) : _now = nowProvider ?? DateTime.now;
 
   final AppDatabase _db;
+  final VaultContentHasher _contentHasher;
+  final String _deviceId;
   final Uuid _uuid;
   final DateTime Function() _now;
 
@@ -169,16 +174,65 @@ class VaultTagRepository {
     });
   }
 
-  /// 删除标签(写入同步软删墓碑并解除全部条目关联)
+  /// 删除标签: 软删标签、解除绑定并批量刷新全部关联条目(含回收站)的内容指纹与版本号
   Future<void> deleteTag(String tagId) async {
     final nowMs = _now().millisecondsSinceEpoch;
     await _db.transaction(() async {
+      final affectedBindings = await (_db.select(
+        _db.vaultItemTags,
+      )..where((t) => t.tagId.equals(tagId))).get();
+      final affectedItemIds = affectedBindings
+          .map((b) => b.itemId)
+          .toSet()
+          .toList(growable: false);
+
       await (_db.delete(
         _db.vaultItemTags,
       )..where((t) => t.tagId.equals(tagId))).go();
       await (_db.update(_db.tags)..where((t) => t.id.equals(tagId))).write(
         TagsCompanion(updatedAt: Value(nowMs), deletedAt: Value(nowMs)),
       );
+
+      if (affectedItemIds.isEmpty) {
+        return;
+      }
+
+      final affectedItems = await (_db.select(
+        _db.vaultItems,
+      )..where((t) => t.id.isIn(affectedItemIds) & t.deletedAt.isNull())).get();
+      if (affectedItems.isEmpty) {
+        return;
+      }
+
+      final remainingBindings = await (_db.select(
+        _db.vaultItemTags,
+      )..where((t) => t.itemId.isIn(affectedItemIds))).get();
+      final remainingByItem = <String, List<String>>{};
+      for (final binding in remainingBindings) {
+        remainingByItem
+            .putIfAbsent(binding.itemId, () => <String>[])
+            .add(binding.tagId);
+      }
+
+      await _db.batch((batch) {
+        for (final item in affectedItems) {
+          final nextHash = VaultCodec.computeRowHash(
+            _contentHasher,
+            item,
+            tagIds: remainingByItem[item.id] ?? const <String>[],
+          );
+          batch.update(
+            _db.vaultItems,
+            VaultItemsCompanion(
+              revision: Value(item.revision + 1),
+              contentHash: Value(nextHash),
+              updatedByDeviceId: Value(_deviceId),
+              updatedAt: Value(nowMs),
+            ),
+            where: (t) => t.id.equals(item.id),
+          );
+        }
+      });
     });
   }
 

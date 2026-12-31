@@ -30,60 +30,89 @@ class VaultItemRepository {
   final Uuid _uuid;
   final DateTime Function() _now;
 
-  /// 响应式监听全部未彻底删除条目(一次性装配多标签, 无 N+1)
-  Stream<List<VaultItem>> watchAllVisibleItems() {
-    return _db
-        .customSelect(
-          'SELECT 1',
-          readsFrom: {_db.vaultItems, _db.vaultItemTags, _db.tags},
-        )
-        .watch()
-        .asyncMap((_) => listAllVisibleItems());
-  }
+  /// 响应式监听全部未彻底删除条目(单条 LEFT JOIN 原子快照, 避免跨提交拼装)
+  Stream<List<VaultItem>> watchAllVisibleItems() =>
+      _visibleItemsJoinedQuery().watch().map(_assembleJoinedRows);
 
   /// 查询全部未彻底删除条目(收藏置顶, 按更新时间倒序)
-  Future<List<VaultItem>> listAllVisibleItems() async {
-    final itemRows =
-        await (_db.select(_db.vaultItems)
-              ..where((t) => t.deletedAt.isNull())
-              ..orderBy([
-                (t) => OrderingTerm.desc(t.isFavorite),
-                (t) => OrderingTerm.desc(t.updatedAt),
-              ]))
-            .get();
-    if (itemRows.isEmpty) {
+  Future<List<VaultItem>> listAllVisibleItems() async =>
+      _assembleJoinedRows(await _visibleItemsJoinedQuery().get());
+
+  Selectable<QueryRow> _visibleItemsJoinedQuery() {
+    return _db.customSelect(
+      '''
+      SELECT vi.id, vi.item_type, vi.title, vi.username, vi.password,
+             vi.urls_json, vi.notes, vi.custom_fields_json, vi.is_favorite,
+             vi.revision, vi.content_hash, vi.updated_by_device_id,
+             vi.created_at, vi.updated_at, vi.trashed_at,
+             t.id AS tag_id, t.name AS tag_name,
+             t.created_at AS tag_created_at, t.updated_at AS tag_updated_at
+      FROM vault_items vi
+      LEFT JOIN vault_item_tags vit ON vit.item_id = vi.id
+      LEFT JOIN tags t ON t.id = vit.tag_id AND t.deleted_at IS NULL
+      WHERE vi.deleted_at IS NULL
+      ORDER BY vi.is_favorite DESC, vi.updated_at DESC, vi.id ASC, t.normalized_name ASC
+      ''',
+      readsFrom: {_db.vaultItems, _db.vaultItemTags, _db.tags},
+    );
+  }
+
+  List<VaultItem> _assembleJoinedRows(List<QueryRow> rows) {
+    if (rows.isEmpty) {
       return const <VaultItem>[];
     }
 
-    final tagRows =
-        await (_db.select(_db.tags)
-              ..where((t) => t.deletedAt.isNull())
-              ..orderBy([(t) => OrderingTerm.asc(t.normalizedName)]))
-            .get();
-    final tagById = <String, VaultTag>{
-      for (final row in tagRows)
-        row.id: VaultTag(
-          id: row.id,
-          name: row.name,
-          createdAt: DateTime.fromMillisecondsSinceEpoch(row.createdAt),
-          updatedAt: DateTime.fromMillisecondsSinceEpoch(row.updatedAt),
-        ),
-    };
-
-    final bindings = await _db.select(_db.vaultItemTags).get();
+    final itemRowsById = <String, VaultItemRow>{};
     final tagsByItem = <String, List<VaultTag>>{};
-    for (final binding in bindings) {
-      final tag = tagById[binding.tagId];
-      if (tag != null) {
-        tagsByItem.putIfAbsent(binding.itemId, () => <VaultTag>[]).add(tag);
+
+    for (final row in rows) {
+      final itemId = row.read<String>('id');
+      itemRowsById.putIfAbsent(
+        itemId,
+        () => VaultItemRow(
+          id: itemId,
+          itemType: row.read<String>('item_type'),
+          title: row.read<String>('title'),
+          username: row.read<String>('username'),
+          password: row.read<String>('password'),
+          urlsJson: row.read<String>('urls_json'),
+          notes: row.read<String>('notes'),
+          customFieldsJson: row.read<String>('custom_fields_json'),
+          isFavorite: row.read<bool>('is_favorite'),
+          revision: row.read<int>('revision'),
+          contentHash: row.read<String>('content_hash'),
+          updatedByDeviceId: row.read<String>('updated_by_device_id'),
+          createdAt: row.read<int>('created_at'),
+          updatedAt: row.read<int>('updated_at'),
+          trashedAt: row.readNullable<int>('trashed_at'),
+          deletedAt: null,
+        ),
+      );
+
+      final tagId = row.readNullable<String>('tag_id');
+      if (tagId != null) {
+        tagsByItem
+            .putIfAbsent(itemId, () => <VaultTag>[])
+            .add(
+              VaultTag(
+                id: tagId,
+                name: row.read<String>('tag_name'),
+                createdAt: DateTime.fromMillisecondsSinceEpoch(
+                  row.read<int>('tag_created_at'),
+                ),
+                updatedAt: DateTime.fromMillisecondsSinceEpoch(
+                  row.read<int>('tag_updated_at'),
+                ),
+              ),
+            );
       }
     }
 
-    return itemRows
+    return itemRowsById.entries
         .map(
-          (row) => VaultCodec.toDomainItem(
-            row,
-            List.unmodifiable(tagsByItem[row.id] ?? const <VaultTag>[]),
+          (entry) => VaultCodec.toDomainItem(
+            entry.value,
+            List.unmodifiable(tagsByItem[entry.key] ?? const <VaultTag>[]),
           ),
         )
         .toList(growable: false);

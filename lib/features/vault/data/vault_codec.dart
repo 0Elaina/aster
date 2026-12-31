@@ -26,7 +26,7 @@ abstract final class VaultCodec {
     return result;
   }
 
-  /// 清理自定义字段: 过滤名称和值均为空的占位行, 补全缺失 ID
+  /// 清理自定义字段: 保留字段值原文不裁剪空白, 仅过滤名称与原始值均为空的占位行并补全缺失 ID
   static List<VaultCustomField> sanitizeCustomFields(
     List<VaultCustomField> fields, {
     Uuid uuid = const Uuid(),
@@ -34,7 +34,7 @@ abstract final class VaultCodec {
     final result = <VaultCustomField>[];
     for (final field in fields) {
       final label = field.label.trim();
-      final value = field.value.trim();
+      final value = field.value;
       if (label.isEmpty && value.isEmpty) {
         continue;
       }

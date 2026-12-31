@@ -33,7 +33,12 @@ void main() {
     db = AppDatabase(const LocalDatabaseOpener().openInMemory());
     final hasher = VaultContentHasher(crypto);
     historyStore = VaultPasswordHistoryStore(db: db);
-    tagRepo = VaultTagRepository(db: db, nowProvider: () => clock);
+    tagRepo = VaultTagRepository(
+      db: db,
+      contentHasher: hasher,
+      deviceId: 'device-a',
+      nowProvider: () => clock,
+    );
     itemRepo = VaultItemRepository(
       db: db,
       contentHasher: hasher,
@@ -54,7 +59,7 @@ void main() {
     await db.close();
   });
 
-  test('标签大小写归一化去重、重命名冲突拦截、软删后复用复活与活跃计数', () async {
+  test('标签去重、重命名冲突、删除同步刷新关联条目(含回收站)指纹与软删复活', () async {
     final work = await tagRepo.createOrGetTag('Work');
     final workAgain = await tagRepo.createOrGetTag('  work  ');
     expect(workAgain.id, equals(work.id));
@@ -71,30 +76,66 @@ void main() {
       ),
     );
 
-    final item = await itemRepo.createItem(
+    final activeItem = await itemRepo.createItem(
       VaultItemDraft(
         title: 'GitHub',
         username: 'dev@example.com',
         password: 'P1',
+        tagIds: [work.id, personal.id],
+      ),
+    );
+    final trashedItem = await itemRepo.createItem(
+      VaultItemDraft(
+        title: 'Legacy',
+        username: 'old@example.com',
+        password: 'P2',
         tagIds: [work.id],
       ),
     );
 
     var tags = await tagRepo.listTags();
+    expect(tags.firstWhere((t) => t.id == work.id).itemCount, 2);
+
+    await lifecycleRepo.moveToTrash(trashedItem.id);
+    tags = await tagRepo.listTags();
     expect(tags.firstWhere((t) => t.id == work.id).itemCount, 1);
 
-    await lifecycleRepo.moveToTrash(item.id);
-    tags = await tagRepo.listTags();
-    expect(tags.firstWhere((t) => t.id == work.id).itemCount, 0);
+    final beforeDelete = {
+      for (final item in await itemRepo.listAllVisibleItems()) item.id: item,
+    };
 
+    clock = clock.add(const Duration(minutes: 10));
     await tagRepo.deleteTag(work.id);
     expect((await tagRepo.listTags()).where((t) => t.id == work.id), isEmpty);
+
+    // 活跃条目与回收站条目的标签、版本、指纹与更新时间应同步刷新
+    final afterDelete = {
+      for (final item in await itemRepo.listAllVisibleItems()) item.id: item,
+    };
+    final activeAfter = afterDelete[activeItem.id]!;
+    final trashedAfter = afterDelete[trashedItem.id]!;
+
+    expect(activeAfter.tags.map((t) => t.id), [personal.id]);
+    expect(activeAfter.revision, beforeDelete[activeItem.id]!.revision + 1);
+    expect(
+      activeAfter.contentHash,
+      isNot(equals(beforeDelete[activeItem.id]!.contentHash)),
+    );
+    expect(activeAfter.updatedAt, clock);
+
+    expect(trashedAfter.tags, isEmpty);
+    expect(trashedAfter.revision, beforeDelete[trashedItem.id]!.revision + 1);
+    expect(
+      trashedAfter.contentHash,
+      isNot(equals(beforeDelete[trashedItem.id]!.contentHash)),
+    );
+    expect(trashedAfter.updatedAt, clock);
 
     final revived = await tagRepo.createOrGetTag('Work');
     expect(revived.id, equals(work.id));
   });
 
-  test('条目创建、修改自动留存密码历史、一键恢复与复制为新条目', () async {
+  test('条目创建保留隐藏字段首尾空白、修改自动留存密码历史、一键恢复与复制为新条目', () async {
     final tag = await tagRepo.createOrGetTag('常用');
     final created = await itemRepo.createItem(
       VaultItemDraft(
@@ -106,8 +147,8 @@ void main() {
         customFields: const [
           VaultCustomField(
             id: '',
-            label: '恢复码',
-            value: 'ABCD-1234',
+            label: ' 恢复码 ',
+            value: ' ABCD-1234 ',
             kind: VaultCustomFieldKind.hidden,
           ),
         ],
@@ -123,6 +164,8 @@ void main() {
     ]);
     expect(created.tags.map((t) => t.name), ['常用']);
     expect(created.customFields.single.id, isNotEmpty);
+    expect(created.customFields.single.label, '恢复码');
+    expect(created.customFields.single.value, ' ABCD-1234 ');
 
     clock = clock.add(const Duration(minutes: 5));
     final updated = await itemRepo.updateItem(
@@ -162,37 +205,60 @@ void main() {
     expect(duplicated.tags.map((t) => t.id), [tag.id]);
   });
 
-  test('回收站恢复、彻底删除清空敏感明文并保留同步墓碑', () async {
-    final item = await itemRepo.createItem(
-      const VaultItemDraft(
+  test('回收站恢复、批量清空回收站清空敏感明文与历史并保留同步墓碑', () async {
+    final tag = await tagRepo.createOrGetTag('网络');
+    final item1 = await itemRepo.createItem(
+      VaultItemDraft(
         title: 'Router',
         username: 'admin',
         password: 'SecretRouterPassword',
         notes: '客厅路由器',
+        tagIds: [tag.id],
+      ),
+    );
+    final item2 = await itemRepo.createItem(
+      const VaultItemDraft(
+        title: 'NAS',
+        username: 'root',
+        password: 'NasPassword1',
+      ),
+    );
+    await itemRepo.updateItem(
+      item2.id,
+      const VaultItemDraft(
+        title: 'NAS',
+        username: 'root',
+        password: 'NasPassword2',
       ),
     );
 
-    await lifecycleRepo.moveToTrash(item.id);
+    await lifecycleRepo.moveToTrash(item1.id);
     var visible = await itemRepo.listAllVisibleItems();
-    expect(visible.single.isTrashed, isTrue);
+    expect(visible.firstWhere((e) => e.id == item1.id).isTrashed, isTrue);
 
-    await lifecycleRepo.restoreFromTrash(item.id);
+    await lifecycleRepo.restoreFromTrash(item1.id);
     visible = await itemRepo.listAllVisibleItems();
-    expect(visible.single.isTrashed, isFalse);
+    expect(visible.firstWhere((e) => e.id == item1.id).isTrashed, isFalse);
 
-    await lifecycleRepo.moveToTrash(item.id);
+    await lifecycleRepo.moveToTrash(item1.id);
+    await lifecycleRepo.moveToTrash(item2.id);
     final purgedCount = await lifecycleRepo.emptyTrash();
-    expect(purgedCount, 1);
+    expect(purgedCount, 2);
     expect(await itemRepo.listAllVisibleItems(), isEmpty);
 
-    final raw = await (db.select(
-      db.vaultItems,
-    )..where((t) => t.id.equals(item.id))).getSingle();
-    expect(raw.deletedAt, isNotNull);
-    expect(raw.title, isEmpty);
-    expect(raw.username, isEmpty);
-    expect(raw.password, isEmpty);
-    expect(raw.notes, isEmpty);
+    for (final id in [item1.id, item2.id]) {
+      final raw = await (db.select(
+        db.vaultItems,
+      )..where((t) => t.id.equals(id))).getSingle();
+      expect(raw.deletedAt, isNotNull);
+      expect(raw.trashedAt, isNull);
+      expect(raw.title, isEmpty);
+      expect(raw.username, isEmpty);
+      expect(raw.password, isEmpty);
+      expect(raw.notes, isEmpty);
+      expect(await historyStore.watchByItem(id).first, isEmpty);
+    }
+    expect(await db.select(db.vaultItemTags).get(), isEmpty);
   });
 
   test('本地多词检索按相关性排序且不泄露隐藏自定义字段明文值', () async {

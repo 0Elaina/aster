@@ -145,17 +145,84 @@ class VaultItemLifecycleRepository {
     });
   }
 
-  /// 清空回收站(批量转为同步墓碑)
+  /// 清空回收站(批量 SQL 清除关联与历史, 并按条目类型批量写入同步墓碑)
   Future<int> emptyTrash() async {
     final nowMs = _now().millisecondsSinceEpoch;
     return _db.transaction(() async {
-      final trashed = await (_db.select(
-        _db.vaultItems,
-      )..where((t) => t.deletedAt.isNull() & t.trashedAt.isNotNull())).get();
-      for (final row in trashed) {
-        await _purgeRawItem(row, nowMs);
+      final typeRows = await _db
+          .customSelect(
+            '''
+            SELECT DISTINCT item_type
+            FROM vault_items
+            WHERE deleted_at IS NULL AND trashed_at IS NOT NULL
+            ''',
+            readsFrom: {_db.vaultItems},
+          )
+          .get();
+      if (typeRows.isEmpty) {
+        return 0;
       }
-      return trashed.length;
+
+      await _db.customUpdate(
+        '''
+        DELETE FROM vault_item_tags
+        WHERE item_id IN (
+          SELECT id FROM vault_items
+          WHERE deleted_at IS NULL AND trashed_at IS NOT NULL
+        )
+        ''',
+        updates: {_db.vaultItemTags},
+        updateKind: UpdateKind.delete,
+      );
+
+      await _db.customUpdate(
+        '''
+        DELETE FROM vault_password_history
+        WHERE item_id IN (
+          SELECT id FROM vault_items
+          WHERE deleted_at IS NULL AND trashed_at IS NOT NULL
+        )
+        ''',
+        updates: {_db.vaultPasswordHistories},
+        updateKind: UpdateKind.delete,
+      );
+
+      var totalPurged = 0;
+      for (final typeRow in typeRows) {
+        final itemType = typeRow.read<String>('item_type');
+        final tombstoneHash = _computeTombstoneHash(itemType, nowMs);
+        totalPurged += await _db.customUpdate(
+          '''
+          UPDATE vault_items
+          SET title = '',
+              username = '',
+              password = '',
+              urls_json = '[]',
+              notes = '',
+              custom_fields_json = '[]',
+              is_favorite = 0,
+              revision = revision + 1,
+              content_hash = ?,
+              updated_by_device_id = ?,
+              updated_at = ?,
+              trashed_at = NULL,
+              deleted_at = ?
+          WHERE deleted_at IS NULL
+            AND trashed_at IS NOT NULL
+            AND item_type = ?
+          ''',
+          variables: [
+            Variable.withString(tombstoneHash),
+            Variable.withString(_deviceId),
+            Variable.withInt(nowMs),
+            Variable.withInt(nowMs),
+            Variable.withString(itemType),
+          ],
+          updates: {_db.vaultItems},
+          updateKind: UpdateKind.update,
+        );
+      }
+      return totalPurged;
     });
   }
 
@@ -165,19 +232,7 @@ class VaultItemLifecycleRepository {
     )..where((t) => t.itemId.equals(row.id))).go();
     await _historyStore.deleteByItem(row.id);
 
-    final tombstoneHash = _contentHasher.compute(
-      itemType: row.itemType,
-      title: '',
-      username: '',
-      password: '',
-      urls: const <String>[],
-      notes: '',
-      customFields: const <VaultCustomField>[],
-      tagIds: const <String>[],
-      isFavorite: false,
-      trashedAtMs: null,
-      deletedAtMs: nowMs,
-    );
+    final tombstoneHash = _computeTombstoneHash(row.itemType, nowMs);
 
     await (_db.update(_db.vaultItems)..where((t) => t.id.equals(row.id))).write(
       VaultItemsCompanion(
@@ -195,6 +250,22 @@ class VaultItemLifecycleRepository {
         trashedAt: const Value(null),
         deletedAt: Value(nowMs),
       ),
+    );
+  }
+
+  String _computeTombstoneHash(String itemType, int deletedAtMs) {
+    return _contentHasher.compute(
+      itemType: itemType,
+      title: '',
+      username: '',
+      password: '',
+      urls: const <String>[],
+      notes: '',
+      customFields: const <VaultCustomField>[],
+      tagIds: const <String>[],
+      isFavorite: false,
+      trashedAtMs: null,
+      deletedAtMs: deletedAtMs,
     );
   }
 
