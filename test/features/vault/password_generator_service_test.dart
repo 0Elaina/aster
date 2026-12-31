@@ -16,7 +16,7 @@ void main() {
 
   test('默认强随机预设生成 16 位且覆盖全部四类字符', () {
     final pwd = generator.generate(const PasswordGeneratorConfig.strong());
-    expect(pwd.runes.length, 16);
+    expect(pwd.length, 16);
     expect(RegExp(r'[A-Z]').hasMatch(pwd), isTrue);
     expect(RegExp(r'[a-z]').hasMatch(pwd), isTrue);
     expect(RegExp(r'[0-9]').hasMatch(pwd), isTrue);
@@ -26,23 +26,23 @@ void main() {
     );
   });
 
-  test('支持 6 位纯数字 PIN、自定义符号集及含非 BMP 符号的完整码点抽取', () {
+  test('支持 6 位纯数字 PIN 与自定义 ASCII 符号集规则', () {
     final pin = generator.generate(const PasswordGeneratorConfig.pin());
     expect(pin.length, 6);
     expect(RegExp(r'^[0-9]{6}$').hasMatch(pin), isTrue);
 
-    final emojiConfig = const PasswordGeneratorConfig(
-      length: 12,
+    const customConfig = PasswordGeneratorConfig(
+      length: 10,
       includeUppercase: false,
       includeLowercase: false,
       includeDigits: false,
       includeSymbols: true,
-      customSymbols: '🔑⭐',
+      customSymbols: '_-#',
     );
-    final custom = generator.generate(emojiConfig);
-    expect(custom.runes.length, 12);
-    expect(custom.runes.every((r) => r == 0x1F511 || r == 0x2B50), isTrue);
-    expect(generator.resolveEffectivePoolSize(emojiConfig), 2);
+    final custom = generator.generate(customConfig);
+    expect(custom.length, 10);
+    expect(RegExp(r'^[_#-]{10}$').hasMatch(custom), isTrue);
+    expect(generator.resolveEffectivePoolSize(customConfig), 3);
   });
 
   test('启用排除易混淆字符时不生成 0O1lI', () {
@@ -57,7 +57,7 @@ void main() {
     }
   });
 
-  test('非法长度、全关闭字符集或去重后仅剩单字符时抛出校验异常', () {
+  test('非法长度、全关闭字符集、单字符池或非 ASCII 符号抛出校验异常', () {
     expect(
       () => generator.generate(const PasswordGeneratorConfig(length: 3)),
       throwsA(
@@ -96,6 +96,26 @@ void main() {
           includeDigits: false,
           includeSymbols: true,
           customSymbols: '!!!',
+        ),
+      ),
+      throwsA(
+        isA<AppException>().having(
+          (e) => e.errorCode,
+          'errorCode',
+          AppErrorCode.validationFailure,
+        ),
+      ),
+    );
+
+    expect(
+      () => generator.generate(
+        const PasswordGeneratorConfig(
+          length: 12,
+          includeUppercase: false,
+          includeLowercase: false,
+          includeDigits: false,
+          includeSymbols: true,
+          customSymbols: '！＠',
         ),
       ),
       throwsA(

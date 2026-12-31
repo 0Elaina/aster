@@ -13,13 +13,17 @@ class PasswordGeneratorService {
 
   final CryptoService _cryptoService;
 
-  /// 计算当前规则下实际生效的去重字符总数(按完整 Unicode 码点统计)
+  /// 计算当前规则下实际生效的去重字符总数(规则无效时返回 0)
   int resolveEffectivePoolSize(PasswordGeneratorConfig config) {
-    final pools = _buildActivePools(config);
-    return _deduplicateCodePoints(pools.expand((p) => p)).length;
+    try {
+      final pools = _buildActivePools(config);
+      return _deduplicateAscii(pools.join()).length;
+    } on AppException {
+      return 0;
+    }
   }
 
-  /// 按指定规则生成无偏随机密码
+  /// 按指定规则生成无偏随机 ASCII 密码
   String generate(PasswordGeneratorConfig config) {
     if (config.length < PasswordGeneratorDefaults.minLength ||
         config.length > PasswordGeneratorDefaults.maxLength) {
@@ -38,7 +42,7 @@ class PasswordGeneratorService {
       );
     }
 
-    final combined = _deduplicateCodePoints(pools.expand((p) => p));
+    final combined = _deduplicateAscii(pools.join());
     if (combined.length < 2) {
       throw AppException(
         AppErrorCode.validationFailure,
@@ -71,13 +75,12 @@ class PasswordGeneratorService {
   /// 估算密码强度参考分值(bits)并分级
   ///
   /// 生成器预览场景传入 [effectivePoolSize] 时直接按实际生效字符池计算;
-  /// 任意用户手输密码则结合字符类别与去重字符分布做保守估算, 避免全重复串虚高
+  /// 任意输入密码则结合字符类别与去重字符分布做保守估算, 避免全重复串虚高
   PasswordStrengthResult evaluateStrength(
     String password, {
     int? effectivePoolSize,
   }) {
-    final runes = password.runes.toList(growable: false);
-    if (runes.isEmpty) {
+    if (password.isEmpty) {
       return const PasswordStrengthResult(
         entropyBits: 0,
         level: PasswordStrengthLevel.weak,
@@ -86,25 +89,23 @@ class PasswordGeneratorService {
 
     final double estimatedBits;
     if (effectivePoolSize != null) {
-      if (effectivePoolSize < 2) {
-        estimatedBits = 0;
-      } else {
-        estimatedBits = runes.length * (math.log(effectivePoolSize) / math.ln2);
-      }
+      estimatedBits = effectivePoolSize < 2
+          ? 0
+          : password.length * (math.log(effectivePoolSize) / math.ln2);
     } else {
-      final uniqueCount = runes.toSet().length;
+      final uniqueCount = password.codeUnits.toSet().length;
       if (uniqueCount < 2) {
         estimatedBits = 0;
       } else {
-        final classPool = _estimateClassPoolSize(runes);
-        final diversity = uniqueCount / runes.length;
+        final classPool = _estimateClassPoolSize(password);
+        final diversity = uniqueCount / password.length;
         final adjustedPool = uniqueCount <= 4
             ? uniqueCount.toDouble()
             : (classPool * diversity).clamp(
                 uniqueCount.toDouble(),
                 classPool.toDouble(),
               );
-        estimatedBits = runes.length * (math.log(adjustedPool) / math.ln2);
+        estimatedBits = password.length * (math.log(adjustedPool) / math.ln2);
       }
     }
 
@@ -124,24 +125,22 @@ class PasswordGeneratorService {
     return PasswordStrengthResult(entropyBits: estimatedBits, level: level);
   }
 
-  int _estimateClassPoolSize(List<int> runes) {
+  int _estimateClassPoolSize(String password) {
     var hasLower = false;
     var hasUpper = false;
     var hasDigit = false;
     var hasSymbol = false;
-    var hasNonAscii = false;
 
-    for (final rune in runes) {
-      if (rune >= 0x61 && rune <= 0x7A) {
+    for (var i = 0; i < password.length; i++) {
+      final code = password.codeUnitAt(i);
+      if (code >= 0x61 && code <= 0x7A) {
         hasLower = true;
-      } else if (rune >= 0x41 && rune <= 0x5A) {
+      } else if (code >= 0x41 && code <= 0x5A) {
         hasUpper = true;
-      } else if (rune >= 0x30 && rune <= 0x39) {
+      } else if (code >= 0x30 && code <= 0x39) {
         hasDigit = true;
-      } else if (rune <= 0x7F) {
-        hasSymbol = true;
       } else {
-        hasNonAscii = true;
+        hasSymbol = true;
       }
     }
 
@@ -150,57 +149,72 @@ class PasswordGeneratorService {
     if (hasUpper) poolSize += 26;
     if (hasDigit) poolSize += 10;
     if (hasSymbol) poolSize += 32;
-    if (hasNonAscii) poolSize += 64;
     return math.max(poolSize, 1);
   }
 
-  List<List<String>> _buildActivePools(PasswordGeneratorConfig config) {
-    final pools = <List<String>>[];
-    final ambiguousRunes = PasswordGeneratorDefaults.ambiguousChars.runes
-        .toSet();
+  List<String> _buildActivePools(PasswordGeneratorConfig config) {
+    final pools = <String>[];
 
-    List<String> toPool(String raw) {
-      final chars = <String>[];
-      final seen = <int>{};
-      for (final rune in raw.runes) {
-        if (config.excludeAmbiguous && ambiguousRunes.contains(rune)) {
-          continue;
-        }
-        if (seen.add(rune)) {
-          chars.add(String.fromCharCode(rune));
+    String filterAmbiguous(String raw) {
+      if (!config.excludeAmbiguous) {
+        return raw;
+      }
+      final buffer = StringBuffer();
+      for (var i = 0; i < raw.length; i++) {
+        final ch = raw[i];
+        if (!PasswordGeneratorDefaults.ambiguousChars.contains(ch)) {
+          buffer.write(ch);
         }
       }
-      return chars;
+      return buffer.toString();
     }
 
     if (config.includeUppercase) {
-      final pool = toPool(PasswordGeneratorDefaults.uppercaseChars);
+      final pool = filterAmbiguous(PasswordGeneratorDefaults.uppercaseChars);
       if (pool.isNotEmpty) pools.add(pool);
     }
     if (config.includeLowercase) {
-      final pool = toPool(PasswordGeneratorDefaults.lowercaseChars);
+      final pool = filterAmbiguous(PasswordGeneratorDefaults.lowercaseChars);
       if (pool.isNotEmpty) pools.add(pool);
     }
     if (config.includeDigits) {
-      final pool = toPool(PasswordGeneratorDefaults.digitChars);
+      final pool = filterAmbiguous(PasswordGeneratorDefaults.digitChars);
       if (pool.isNotEmpty) pools.add(pool);
     }
     if (config.includeSymbols) {
-      final pool = toPool(config.customSymbols.replaceAll(RegExp(r'\s+'), ''));
+      final cleaned = config.customSymbols.replaceAll(RegExp(r'\s+'), '');
+      if (cleaned.isNotEmpty && !_isPrintableAscii(cleaned)) {
+        throw AppException(
+          AppErrorCode.validationFailure,
+          message: '自定义符号仅支持常见英文可见字符',
+        );
+      }
+      final pool = _deduplicateAscii(filterAmbiguous(cleaned));
       if (pool.isNotEmpty) pools.add(pool);
     }
     return pools;
   }
 
-  List<String> _deduplicateCodePoints(Iterable<String> chars) {
-    final seen = <String>{};
-    final result = <String>[];
-    for (final ch in chars) {
-      if (seen.add(ch)) {
-        result.add(ch);
+  bool _isPrintableAscii(String text) {
+    for (var i = 0; i < text.length; i++) {
+      final code = text.codeUnitAt(i);
+      if (code < 0x21 || code > 0x7E) {
+        return false;
       }
     }
-    return result;
+    return true;
+  }
+
+  String _deduplicateAscii(String raw) {
+    final seen = <int>{};
+    final buffer = StringBuffer();
+    for (var i = 0; i < raw.length; i++) {
+      final code = raw.codeUnitAt(i);
+      if (seen.add(code)) {
+        buffer.writeCharCode(code);
+      }
+    }
+    return buffer.toString();
   }
 }
 
