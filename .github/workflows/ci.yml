@@ -31,7 +31,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Cache native build hooks (sodium & sqlite3mc)
+      - name: Cache native build hooks (sodium & sqlite3)
         uses: actions/cache@v5
         with:
           path: .dart_tool/hooks_runner
@@ -66,7 +66,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Cache native build hooks (sodium & sqlite3mc)
+      - name: Cache native build hooks (sodium & sqlite3)
         uses: actions/cache@v5
         with:
           path: .dart_tool/hooks_runner
@@ -102,7 +102,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Cache native build hooks (sodium & sqlite3mc)
+      - name: Cache native build hooks (sodium & sqlite3)
         uses: actions/cache@v5
         with:
           path: .dart_tool/hooks_runner

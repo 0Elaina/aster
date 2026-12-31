@@ -2,12 +2,10 @@ import 'package:figma_squircle/figma_squircle.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../platform/desktop_window_bootstrap.dart';
-import '../security/vault_session_controller.dart';
 import '../theme/aster_glass_surface.dart';
 import '../theme/aster_theme_tokens.dart';
 
@@ -50,8 +48,8 @@ const List<_NavDestination> _destinations = [
 /// 主工作区响应式外壳
 ///
 /// Android 窄屏使用底部悬浮玻璃导航胶囊;
-/// Windows/平板宽屏使用左侧悬浮窄轨并挂载 Ctrl+K 全局快捷入口钩子
-class AsterAdaptiveShell extends ConsumerWidget {
+/// Windows/平板宽屏使用左侧悬浮窄轨并挂载 Ctrl+K 全局快捷检索钩子
+class AsterAdaptiveShell extends StatelessWidget {
   const AsterAdaptiveShell({
     required this.navigationShell,
     this.onCommandPaletteRequested,
@@ -69,7 +67,7 @@ class AsterAdaptiveShell extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final isCompact =
         MediaQuery.sizeOf(context).width < AsterBreakpoints.compactMaxWidth;
 
@@ -82,7 +80,7 @@ class AsterAdaptiveShell extends ConsumerWidget {
         : _WideScaffold(
             selectedIndex: navigationShell.currentIndex,
             onSelect: _onSelectBranch,
-            onLock: () => ref.read(vaultSessionProvider.notifier).lock(),
+            onCommandPaletteRequested: onCommandPaletteRequested,
             body: navigationShell,
           );
 
@@ -230,13 +228,13 @@ class _WideScaffold extends StatelessWidget {
   const _WideScaffold({
     required this.selectedIndex,
     required this.onSelect,
-    required this.onLock,
+    required this.onCommandPaletteRequested,
     required this.body,
   });
 
   final int selectedIndex;
   final ValueChanged<int> onSelect;
-  final VoidCallback onLock;
+  final VoidCallback? onCommandPaletteRequested;
   final Widget body;
 
   @override
@@ -280,17 +278,18 @@ class _WideScaffold extends StatelessWidget {
                           ),
                         ),
                       const Spacer(),
-                      Tooltip(
-                        message: '锁定',
-                        child: IconButton(
-                          onPressed: onLock,
-                          icon: Icon(
-                            PhosphorIconsRegular.lockSimple,
-                            size: 20,
-                            color: colorScheme.onSurfaceVariant,
+                      if (onCommandPaletteRequested != null)
+                        Tooltip(
+                          message: '快捷搜索 (Ctrl+K)',
+                          child: IconButton(
+                            onPressed: onCommandPaletteRequested,
+                            icon: Icon(
+                              PhosphorIconsRegular.magnifyingGlass,
+                              size: 20,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
                           ),
                         ),
-                      ),
                     ],
                   ),
                 ),

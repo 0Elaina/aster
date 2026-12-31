@@ -14,12 +14,9 @@ abstract final class CryptoConstants {
   /// Argon2id13 默认档位(libsodium INTERACTIVE: 64 MiB 内存, 2 轮迭代)
   static const int defaultArgon2OpsLimit = 2;
   static const int defaultArgon2MemLimit = 64 * 1024 * 1024;
-
-  /// 包裹主库密钥时的关联数据域隔离标识
-  static const String vaultKeyWrapAad = 'aster.vault.dek.v1';
 }
 
-/// Argon2id 密钥派生参数
+/// Argon2id 密钥派生参数(用于离机加密导出包口令派生)
 class Argon2Params {
   const Argon2Params({required this.opsLimit, required this.memLimit});
 
@@ -94,52 +91,4 @@ class EncryptedPayload {
   }
 
   String toBase64() => base64Encode(toBytes());
-}
-
-/// 经主密码派生 KEK 加密包裹后的密码库主密钥(DEK)信封
-class WrappedVaultKey {
-  const WrappedVaultKey({
-    required this.salt,
-    required this.kdfParams,
-    required this.encryptedDek,
-  });
-
-  factory WrappedVaultKey.fromJson(Map<String, Object?> json) {
-    final saltStr = json['salt'];
-    final kdfRaw = json['kdfParams'];
-    final dekStr = json['encryptedDek'];
-    if (saltStr is! String ||
-        kdfRaw is! Map<String, Object?> ||
-        dekStr is! String) {
-      throw AppException(AppErrorCode.invalidFormat, message: '密钥信封数据结构无效');
-    }
-    try {
-      final salt = base64Decode(saltStr);
-      if (salt.length != CryptoConstants.saltLengthBytes) {
-        throw AppException(AppErrorCode.invalidFormat, message: '密钥信封盐值长度无效');
-      }
-      return WrappedVaultKey(
-        salt: salt,
-        kdfParams: Argon2Params.fromJson(kdfRaw),
-        encryptedDek: EncryptedPayload.fromBase64(dekStr),
-      );
-    } on FormatException catch (e, st) {
-      throw AppException(
-        AppErrorCode.invalidFormat,
-        message: '密钥信封 Base64 解码失败',
-        cause: e,
-        stackTrace: st,
-      );
-    }
-  }
-
-  final Uint8List salt;
-  final Argon2Params kdfParams;
-  final EncryptedPayload encryptedDek;
-
-  Map<String, Object?> toJson() => {
-    'salt': base64Encode(salt),
-    'kdfParams': kdfParams.toJson(),
-    'encryptedDek': encryptedDek.toBase64(),
-  };
 }
