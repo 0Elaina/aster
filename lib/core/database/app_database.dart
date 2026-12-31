@@ -2,6 +2,8 @@ import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import 'tables/vault_tables.dart';
+
 part 'app_database.g.dart';
 
 /// 基础设施元数据键名常量
@@ -25,16 +27,38 @@ class AppMetaEntries extends Table {
 }
 
 /// Aster 本地 SQLite 数据库底座
-@DriftDatabase(tables: [AppMetaEntries])
+@DriftDatabase(
+  tables: [
+    AppMetaEntries,
+    VaultItems,
+    Tags,
+    VaultItemTags,
+    VaultPasswordHistories,
+  ],
+)
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) => m.createAll(),
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        await m.createTable(vaultItems);
+        await m.createTable(tags);
+        await m.createTable(vaultItemTags);
+        await m.createTable(vaultPasswordHistories);
+        await m.createIndex(idxVaultItemsActiveUpdated);
+        await m.createIndex(idxVaultItemsFavorite);
+        await m.createIndex(idxVaultItemsUpdatedAt);
+        await m.createIndex(idxTagsNormalizedName);
+        await m.createIndex(idxVaultItemTagsTagId);
+        await m.createIndex(idxVaultPasswordHistoryItemChanged);
+      }
+    },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
     },
