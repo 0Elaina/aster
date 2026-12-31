@@ -1,8 +1,15 @@
 import 'package:drift/drift.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 part 'app_database.g.dart';
 
-/// 基础设施级键值对元数据表(仅存库标识、格式版本、同步游标等非业务凭证元数据)
+/// 基础设施元数据键名常量
+abstract final class AppMetaKeys {
+  static const String deviceId = 'device_id';
+}
+
+/// 基础设施级键值对元数据表(存设备唯一标识、格式版本、同步游标等)
 class AppMetaEntries extends Table {
   @override
   String get tableName => 'app_meta';
@@ -17,7 +24,7 @@ class AppMetaEntries extends Table {
   Set<Column<Object>> get primaryKey => {key};
 }
 
-/// Aster 本地加密 SQLite 数据库底座(具体业务表待数据模型确认后再挂载)
+/// Aster 本地 SQLite 数据库底座
 @DriftDatabase(tables: [AppMetaEntries])
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
@@ -51,4 +58,25 @@ class AppDatabase extends _$AppDatabase {
       ),
     );
   }
+
+  /// 确保当前本地实例拥有持久化设备唯一标识(UUID v4)
+  Future<String> ensureDeviceId({Uuid uuid = const Uuid()}) async {
+    final existing = await readMeta(AppMetaKeys.deviceId);
+    if (existing != null && existing.isNotEmpty) {
+      return existing;
+    }
+    final created = uuid.v4();
+    await writeMeta(AppMetaKeys.deviceId, created);
+    return created;
+  }
 }
+
+/// 全局本地数据库实例提供者, 在启动入口注入并在销毁时关闭连接
+final appDatabaseProvider = Provider<AppDatabase>((ref) {
+  throw UnimplementedError('appDatabaseProvider 必须在应用启动时通过 override 注入');
+});
+
+/// 本机永久设备标识提供者
+final deviceIdProvider = Provider<String>((ref) {
+  throw UnimplementedError('deviceIdProvider 必须在应用启动时通过 override 注入');
+});

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,8 @@ import 'package:sodium/sodium_sumo.dart';
 import 'app/app.dart';
 import 'app/bootstrap_error_app.dart';
 import 'core/crypto/crypto_service.dart';
+import 'core/database/app_database.dart';
+import 'core/database/local_database_opener.dart';
 import 'core/error/app_exception.dart';
 import 'core/error/global_error_handler.dart';
 import 'core/logging/app_logger.dart';
@@ -20,6 +23,7 @@ Future<void> main() async {
 }
 
 Future<void> _bootstrapAndRun() async {
+  AppDatabase? database;
   try {
     final storagePaths = await const AppStoragePathsResolver().resolve();
     await storagePaths.ensureCreated();
@@ -28,6 +32,19 @@ Future<void> _bootstrapAndRun() async {
     installGlobalErrorHandlers(logger);
 
     final sodium = await SodiumSumoInit.init();
+
+    const opener = LocalDatabaseOpener();
+    final db = AppDatabase(
+      opener.openFile(file: File(storagePaths.vaultFilePath)),
+    );
+    database = db;
+    final String deviceId;
+    try {
+      deviceId = await db.ensureDeviceId();
+    } catch (e, st) {
+      throw opener.mapSqliteError(e, st);
+    }
+
     logger.i(
       'Aster 启动初始化完成: portable=${storagePaths.isPortable}, root=${storagePaths.rootDir.path}',
     );
@@ -38,11 +55,19 @@ Future<void> _bootstrapAndRun() async {
           appStoragePathsProvider.overrideWithValue(storagePaths),
           appLoggerProvider.overrideWithValue(logger),
           sodiumProvider.overrideWithValue(sodium),
+          appDatabaseProvider.overrideWith((ref) {
+            ref.onDispose(db.close);
+            return db;
+          }),
+          deviceIdProvider.overrideWithValue(deviceId),
         ],
         child: const AsterApp(),
       ),
     );
   } catch (e) {
+    if (database != null) {
+      unawaited(database.close());
+    }
     runApp(
       BootstrapErrorApp(
         message: resolveUserErrorMessage(e),

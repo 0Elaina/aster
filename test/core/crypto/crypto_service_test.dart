@@ -18,7 +18,7 @@ void main() {
   });
 
   test('XChaCha20-Poly1305 加解密、篡改校验与 AAD 绑定', () {
-    final key = crypto.generateVaultKey();
+    final key = crypto.generateSymmetricKey();
     addTearDown(key.dispose);
 
     final plaintext = Uint8List.fromList(utf8.encode('aster-secret-payload'));
@@ -40,7 +40,6 @@ void main() {
     );
     expect(decrypted, equals(plaintext));
 
-    // 篡改密文字节应触发认证失败
     final tamperedBytes = restored.toBytes();
     tamperedBytes[tamperedBytes.length - 1] ^= 0xFF;
     expect(
@@ -58,7 +57,6 @@ void main() {
       ),
     );
 
-    // 关联数据不匹配应触发认证失败
     expect(
       () => crypto.decryptAead(
         payload: restored,
@@ -69,63 +67,51 @@ void main() {
     );
   });
 
-  test('两层信封密钥包裹、解包、错密码拦截与无损改主密码', () async {
+  test('Argon2id 口令派生确定性、无偏随机整数与 BLAKE2b 内容指纹', () async {
     final fastParams = Argon2Params(
       opsLimit: sodium.crypto.pwhash.opsLimitMin,
       memLimit: sodium.crypto.pwhash.memLimitMin,
     );
+    final salt = crypto.generateRandomBytes(CryptoConstants.saltLengthBytes);
 
-    final originalDek = crypto.generateVaultKey();
-    addTearDown(originalDek.dispose);
-
-    final wrapped = await crypto.wrapVaultKey(
-      vaultKey: originalDek,
-      masterPassword: 'Master#Password1',
-      kdfParams: fastParams,
+    final key1 = await crypto.deriveKeyFromPassphrase(
+      passphrase: 'Export#Passphrase1',
+      salt: salt,
+      params: fastParams,
     );
-
-    // 序列化往返
-    final restoredWrapped = WrappedVaultKey.fromJson(wrapped.toJson());
-
-    // 正确主密码可解出一致 DEK
-    final unwrappedDek = await crypto.unwrapVaultKey(
-      wrapped: restoredWrapped,
-      masterPassword: 'Master#Password1',
+    final key2 = await crypto.deriveKeyFromPassphrase(
+      passphrase: 'Export#Passphrase1',
+      salt: salt,
+      params: fastParams,
     );
-    addTearDown(unwrappedDek.dispose);
-    expect(crypto.toHexKey(unwrappedDek), equals(crypto.toHexKey(originalDek)));
-    expect(crypto.toHexKey(unwrappedDek).length, 64);
+    addTearDown(key1.dispose);
+    addTearDown(key2.dispose);
 
-    // 错误主密码返回 invalidCredential
-    await expectLater(
-      crypto.unwrapVaultKey(
-        wrapped: restoredWrapped,
-        masterPassword: 'Wrong#Password',
-      ),
+    expect(key1.extractBytes(), equals(key2.extractBytes()));
+
+    for (var i = 0; i < 20; i++) {
+      final value = crypto.generateRandomInt(10);
+      expect(value, inInclusiveRange(0, 9));
+    }
+    expect(
+      () => crypto.generateRandomInt(0),
       throwsA(
         isA<AppException>().having(
           (e) => e.errorCode,
           'errorCode',
-          AppErrorCode.invalidCredential,
+          AppErrorCode.validationFailure,
         ),
       ),
     );
 
-    // 仅重包 DEK 即可完成主密码变更, 底层 DEK 保持不变
-    final rewrapped = await crypto.wrapVaultKey(
-      vaultKey: unwrappedDek,
-      masterPassword: 'NewMaster#Password2',
-      kdfParams: fastParams,
+    final hashA = crypto.computeContentHash(
+      Uint8List.fromList(utf8.encode('payload-a')),
     );
-    final dekAfterChange = await crypto.unwrapVaultKey(
-      wrapped: rewrapped,
-      masterPassword: 'NewMaster#Password2',
+    final hashB = crypto.computeContentHash(
+      Uint8List.fromList(utf8.encode('payload-b')),
     );
-    addTearDown(dekAfterChange.dispose);
-    expect(
-      crypto.toHexKey(dekAfterChange),
-      equals(crypto.toHexKey(originalDek)),
-    );
+    expect(hashA.length, 64);
+    expect(hashA, isNot(equals(hashB)));
   });
 
   test('Ed25519 分离签名验签与 X25519 双向会话密钥协商', () {
@@ -171,12 +157,12 @@ void main() {
     addTearDown(serverSession.dispose);
 
     expect(
-      crypto.toHexKey(clientSession.tx),
-      equals(crypto.toHexKey(serverSession.rx)),
+      clientSession.tx.extractBytes(),
+      equals(serverSession.rx.extractBytes()),
     );
     expect(
-      crypto.toHexKey(clientSession.rx),
-      equals(crypto.toHexKey(serverSession.tx)),
+      clientSession.rx.extractBytes(),
+      equals(serverSession.tx.extractBytes()),
     );
   });
 }

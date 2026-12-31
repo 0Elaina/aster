@@ -11,8 +11,8 @@ import 'crypto_models.dart';
 
 /// 基于 libsodium 的底层密码学原语服务
 ///
-/// 负责 Argon2id 主密钥派生, XChaCha20-Poly1305 AEAD 加解密,
-/// 两层信封密钥包裹/解包, Ed25519 签名以及 X25519 会话密钥协商
+/// 负责密码学安全随机源、离机端到端 AEAD 加解密(XChaCha20-Poly1305)、
+/// 离机导出包口令派生(Argon2id)、Ed25519 设备签名与 X25519 会话密钥协商
 class CryptoService {
   const CryptoService(this._sodium);
 
@@ -21,16 +21,40 @@ class CryptoService {
   /// 生成指定长度的密码学安全随机字节
   Uint8List generateRandomBytes(int length) => _sodium.randombytes.buf(length);
 
-  /// 生成高熵 256-bit 库主密钥(DEK)
-  SecureKey generateVaultKey() =>
+  /// 生成 [0, upperBound) 区间内的无偏密码学安全随机整数
+  int generateRandomInt(int upperBound) {
+    if (upperBound <= 0) {
+      throw AppException(
+        AppErrorCode.validationFailure,
+        message: '随机数上界必须大于 0',
+      );
+    }
+    return _sodium.randombytes.uniform(upperBound);
+  }
+
+  /// 计算指定字节的 BLAKE2b 十六进制摘要(用于同步内容指纹与变更比对)
+  String computeContentHash(Uint8List data) {
+    final digest = _sodium.crypto.genericHash(
+      message: data,
+      outLen: CryptoConstants.keyLengthBytes,
+    );
+    final buffer = StringBuffer();
+    for (final byte in digest) {
+      buffer.write(byte.toRadixString(16).padLeft(2, '0'));
+    }
+    return buffer.toString();
+  }
+
+  /// 生成高熵 256-bit 对称密钥
+  SecureKey generateSymmetricKey() =>
       _sodium.secureRandom(CryptoConstants.keyLengthBytes);
 
   /// 从字节数组创建受 libsodium 管理的敏感密钥副本
   SecureKey importSecureKey(Uint8List bytes) => _sodium.secureCopy(bytes);
 
   /// 在后台 Isolate 执行 Argon2id13 密钥派生, 避免阻塞 UI 渲染
-  Future<SecureKey> deriveKeyFromPassword({
-    required String masterPassword,
+  Future<SecureKey> deriveKeyFromPassphrase({
+    required String passphrase,
     required Uint8List salt,
     Argon2Params params = const Argon2Params.interactive(),
   }) async {
@@ -45,7 +69,7 @@ class CryptoService {
     try {
       final transferrableKey = await Isolate.run(() async {
         final isoSodium = await SodiumSumoInit.init();
-        final passwordBytes = Int8List.fromList(utf8.encode(masterPassword));
+        final passwordBytes = Int8List.fromList(utf8.encode(passphrase));
         SecureKey? derived;
         try {
           derived = isoSodium.crypto.pwhash(
@@ -69,7 +93,7 @@ class CryptoService {
     } catch (e, st) {
       throw AppException(
         AppErrorCode.cryptoFailure,
-        message: '主密码密钥派生失败',
+        message: '口令密钥派生失败',
         cause: e,
         stackTrace: st,
       );
@@ -124,85 +148,6 @@ class CryptoService {
         stackTrace: st,
       );
     }
-  }
-
-  /// 用主密码派生 KEK 加密包裹随机 DEK, 生成可持久化信封
-  Future<WrappedVaultKey> wrapVaultKey({
-    required SecureKey vaultKey,
-    required String masterPassword,
-    Argon2Params kdfParams = const Argon2Params.interactive(),
-  }) async {
-    final salt = generateRandomBytes(CryptoConstants.saltLengthBytes);
-    final kek = await deriveKeyFromPassword(
-      masterPassword: masterPassword,
-      salt: salt,
-      params: kdfParams,
-    );
-    try {
-      final aad = Uint8List.fromList(
-        utf8.encode(CryptoConstants.vaultKeyWrapAad),
-      );
-      final encryptedDek = vaultKey.runUnlockedSync(
-        (rawDek) =>
-            encryptAead(plaintext: rawDek, key: kek, associatedData: aad),
-      );
-      return WrappedVaultKey(
-        salt: salt,
-        kdfParams: kdfParams,
-        encryptedDek: encryptedDek,
-      );
-    } finally {
-      kek.dispose();
-    }
-  }
-
-  /// 用主密码解开密钥信封, 密码错误或认证失败抛出 invalidCredential
-  Future<SecureKey> unwrapVaultKey({
-    required WrappedVaultKey wrapped,
-    required String masterPassword,
-  }) async {
-    final kek = await deriveKeyFromPassword(
-      masterPassword: masterPassword,
-      salt: wrapped.salt,
-      params: wrapped.kdfParams,
-    );
-    Uint8List? rawDek;
-    try {
-      final aad = Uint8List.fromList(
-        utf8.encode(CryptoConstants.vaultKeyWrapAad),
-      );
-      rawDek = decryptAead(
-        payload: wrapped.encryptedDek,
-        key: kek,
-        associatedData: aad,
-      );
-      return _sodium.secureCopy(rawDek);
-    } on AppException catch (e, st) {
-      if (e.errorCode == AppErrorCode.cryptoFailure) {
-        throw AppException(
-          AppErrorCode.invalidCredential,
-          cause: e,
-          stackTrace: st,
-        );
-      }
-      rethrow;
-    } finally {
-      kek.dispose();
-      if (rawDek != null) {
-        rawDek.fillRange(0, rawDek.length, 0);
-      }
-    }
-  }
-
-  /// 将敏感密钥转为小写十六进制文本(用于 sqlite3mc 原始十六进制 PRAGMA key)
-  String toHexKey(SecureKey key) {
-    return key.runUnlockedSync((bytes) {
-      final buffer = StringBuffer();
-      for (final byte in bytes) {
-        buffer.write(byte.toRadixString(16).padLeft(2, '0'));
-      }
-      return buffer.toString();
-    });
   }
 
   /// 生成 Ed25519 设备身份签名密钥对

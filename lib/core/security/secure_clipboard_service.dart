@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// 安全交互默认参数常量
 abstract final class SecurityDefaults {
   static const Duration clipboardClearDelay = Duration(seconds: 30);
-  static const Duration backgroundLockTimeout = Duration(minutes: 5);
   static const String clipboardChannelName = 'io.github.elaina.aster/clipboard';
   static const String writeSensitiveMethod = 'writeSensitiveText';
 }

@@ -6,7 +6,7 @@ void main() {
   test('AppException 默认使用错误码自带文案, 空白覆盖文本自动回退默认文案', () {
     final defaultError = AppException(AppErrorCode.invalidCredential);
     final blankOverrideError = AppException(
-      AppErrorCode.vaultLocked,
+      AppErrorCode.notFound,
       message: '   ',
     );
     final customError = AppException(
@@ -15,7 +15,7 @@ void main() {
     );
 
     expect(defaultError.message, AppErrorCode.invalidCredential.defaultMessage);
-    expect(blankOverrideError.message, AppErrorCode.vaultLocked.defaultMessage);
+    expect(blankOverrideError.message, AppErrorCode.notFound.defaultMessage);
     expect(customError.message, '备份文件头部校验失败');
     expect(customError.toString(), 'AppException(INVALID_FORMAT): 备份文件头部校验失败');
   });
