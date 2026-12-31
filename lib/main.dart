@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:logger/logger.dart';
 import 'package:sodium/sodium_sumo.dart';
 
 import 'app/app.dart';
@@ -16,6 +17,8 @@ import 'core/logging/app_logger.dart';
 import 'core/platform/desktop_window_bootstrap.dart';
 import 'core/storage/app_storage_paths.dart';
 
+bool _bootstrapping = false;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initPlatformWindow();
@@ -23,13 +26,20 @@ Future<void> main() async {
 }
 
 Future<void> _bootstrapAndRun() async {
+  if (_bootstrapping) {
+    return;
+  }
+  _bootstrapping = true;
+
+  Logger? logger;
   AppDatabase? database;
   try {
     final storagePaths = await const AppStoragePathsResolver().resolve();
     await storagePaths.ensureCreated();
 
-    final logger = await createAppLogger(logsDir: storagePaths.logsDir);
-    installGlobalErrorHandlers(logger);
+    final createdLogger = await createAppLogger(logsDir: storagePaths.logsDir);
+    logger = createdLogger;
+    installGlobalErrorHandlers(createdLogger);
 
     final sodium = await SodiumSumoInit.init();
 
@@ -45,7 +55,7 @@ Future<void> _bootstrapAndRun() async {
       throw opener.mapSqliteError(e, st);
     }
 
-    logger.i(
+    createdLogger.i(
       'Aster 启动初始化完成: portable=${storagePaths.isPortable}, root=${storagePaths.rootDir.path}',
     );
 
@@ -53,7 +63,10 @@ Future<void> _bootstrapAndRun() async {
       ProviderScope(
         overrides: [
           appStoragePathsProvider.overrideWithValue(storagePaths),
-          appLoggerProvider.overrideWithValue(logger),
+          appLoggerProvider.overrideWith((ref) {
+            ref.onDispose(createdLogger.close);
+            return createdLogger;
+          }),
           sodiumProvider.overrideWithValue(sodium),
           appDatabaseProvider.overrideWith((ref) {
             ref.onDispose(db.close);
@@ -65,14 +78,26 @@ Future<void> _bootstrapAndRun() async {
       ),
     );
   } catch (e) {
-    if (database != null) {
-      unawaited(database.close());
-    }
+    await _closeQuietly(database?.close);
+    await _closeQuietly(logger?.close);
     runApp(
       BootstrapErrorApp(
         message: resolveUserErrorMessage(e),
         onRetry: () => unawaited(_bootstrapAndRun()),
       ),
     );
+  } finally {
+    _bootstrapping = false;
+  }
+}
+
+Future<void> _closeQuietly(Future<void> Function()? closeAction) async {
+  if (closeAction == null) {
+    return;
+  }
+  try {
+    await closeAction();
+  } catch (_) {
+    // 清理阶段失败不覆盖原始启动错误提示
   }
 }

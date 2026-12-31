@@ -59,15 +59,22 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
-  /// 确保当前本地实例拥有持久化设备唯一标识(UUID v4)
+  /// 确保当前库实例拥有持久化标识(UUID v4), 通过 insertOrIgnore 避免并发首启互相覆盖
   Future<String> ensureDeviceId({Uuid uuid = const Uuid()}) async {
     final existing = await readMeta(AppMetaKeys.deviceId);
     if (existing != null && existing.isNotEmpty) {
       return existing;
     }
-    final created = uuid.v4();
-    await writeMeta(AppMetaKeys.deviceId, created);
-    return created;
+    final candidate = uuid.v4();
+    await into(appMetaEntries).insert(
+      AppMetaEntriesCompanion.insert(
+        key: AppMetaKeys.deviceId,
+        value: candidate,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+      mode: InsertMode.insertOrIgnore,
+    );
+    return (await readMeta(AppMetaKeys.deviceId)) ?? candidate;
   }
 }
 
