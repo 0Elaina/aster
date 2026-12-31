@@ -39,7 +39,6 @@ Future<void> _bootstrapAndRun() async {
 
     final createdLogger = await createAppLogger(logsDir: storagePaths.logsDir);
     logger = createdLogger;
-    installGlobalErrorHandlers(createdLogger);
 
     final sodium = await SodiumSumoInit.init();
 
@@ -55,6 +54,7 @@ Future<void> _bootstrapAndRun() async {
       throw opener.mapSqliteError(e, st);
     }
 
+    installGlobalErrorHandlers(createdLogger);
     createdLogger.i(
       'Aster 启动初始化完成: portable=${storagePaths.isPortable}, root=${storagePaths.rootDir.path}',
     );
