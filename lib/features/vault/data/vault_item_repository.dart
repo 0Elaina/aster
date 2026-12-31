@@ -104,6 +104,7 @@ class VaultItemRepository {
 
   /// 创建新密码条目
   Future<VaultItem> createItem(VaultItemDraft draft) async {
+    final itemType = _validateItemType(draft.itemType);
     final title = _validateTitle(draft.title);
     final urls = VaultCodec.sanitizeUrls(draft.urls);
     final customFields = VaultCodec.sanitizeCustomFields(
@@ -116,7 +117,7 @@ class VaultItemRepository {
     return _db.transaction(() async {
       final validTagIds = await _filterExistingTagIds(draft.tagIds);
       final hash = _contentHasher.compute(
-        itemType: draft.itemType,
+        itemType: itemType,
         title: title,
         username: draft.username.trim(),
         password: draft.password,
@@ -134,7 +135,7 @@ class VaultItemRepository {
           .insert(
             VaultItemsCompanion.insert(
               id: id,
-              itemType: Value(draft.itemType),
+              itemType: Value(itemType),
               title: title,
               username: Value(draft.username.trim()),
               password: Value(draft.password),
@@ -355,6 +356,17 @@ class VaultItemRepository {
             .toList(growable: false),
       );
     });
+  }
+
+  String _validateItemType(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed != VaultItemTypes.login) {
+      throw AppException(
+        AppErrorCode.validationFailure,
+        message: '不支持的密码条目类型: $trimmed',
+      );
+    }
+    return trimmed;
   }
 
   String _validateTitle(String raw) {
