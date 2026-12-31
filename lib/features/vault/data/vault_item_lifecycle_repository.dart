@@ -136,11 +136,17 @@ class VaultItemLifecycleRepository {
     });
   }
 
-  /// 彻底删除单条条目: 清空全部敏感明文、删除历史与标签关联, 仅留同步墓碑
+  /// 彻底删除单条回收站条目: 清空全部敏感明文、删除历史与标签关联, 仅留同步墓碑
   Future<void> purgeItem(String itemId) async {
     final nowMs = _now().millisecondsSinceEpoch;
     await _db.transaction(() async {
       final existing = await _requireLiveItem(itemId);
+      if (existing.trashedAt == null) {
+        throw AppException(
+          AppErrorCode.validationFailure,
+          message: '请先将条目移入回收站后再彻底删除',
+        );
+      }
       await _purgeRawItem(existing, nowMs);
     });
   }

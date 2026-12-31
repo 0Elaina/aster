@@ -30,7 +30,7 @@ class VaultItemRepository {
   final Uuid _uuid;
   final DateTime Function() _now;
 
-  /// 响应式监听全部未彻底删除条目(单条 LEFT JOIN 原子快照, 避免跨提交拼装)
+  /// 响应式监听全部未彻底删除条目(Drift 类型化 LEFT JOIN 原子快照)
   Stream<List<VaultItem>> watchAllVisibleItems() =>
       _visibleItemsJoinedQuery().watch().map(_assembleJoinedRows);
 
@@ -38,26 +38,30 @@ class VaultItemRepository {
   Future<List<VaultItem>> listAllVisibleItems() async =>
       _assembleJoinedRows(await _visibleItemsJoinedQuery().get());
 
-  Selectable<QueryRow> _visibleItemsJoinedQuery() {
-    return _db.customSelect(
-      '''
-      SELECT vi.id, vi.item_type, vi.title, vi.username, vi.password,
-             vi.urls_json, vi.notes, vi.custom_fields_json, vi.is_favorite,
-             vi.revision, vi.content_hash, vi.updated_by_device_id,
-             vi.created_at, vi.updated_at, vi.trashed_at,
-             t.id AS tag_id, t.name AS tag_name,
-             t.created_at AS tag_created_at, t.updated_at AS tag_updated_at
-      FROM vault_items vi
-      LEFT JOIN vault_item_tags vit ON vit.item_id = vi.id
-      LEFT JOIN tags t ON t.id = vit.tag_id AND t.deleted_at IS NULL
-      WHERE vi.deleted_at IS NULL
-      ORDER BY vi.is_favorite DESC, vi.updated_at DESC, vi.id ASC, t.normalized_name ASC
-      ''',
-      readsFrom: {_db.vaultItems, _db.vaultItemTags, _db.tags},
-    );
+  JoinedSelectStatement<HasResultSet, dynamic> _visibleItemsJoinedQuery() {
+    final query = _db.select(_db.vaultItems).join([
+      leftOuterJoin(
+        _db.vaultItemTags,
+        _db.vaultItemTags.itemId.equalsExp(_db.vaultItems.id),
+      ),
+      leftOuterJoin(
+        _db.tags,
+        _db.tags.id.equalsExp(_db.vaultItemTags.tagId) &
+            _db.tags.deletedAt.isNull(),
+      ),
+    ]);
+    query
+      ..where(_db.vaultItems.deletedAt.isNull())
+      ..orderBy([
+        OrderingTerm.desc(_db.vaultItems.isFavorite),
+        OrderingTerm.desc(_db.vaultItems.updatedAt),
+        OrderingTerm.asc(_db.vaultItems.id),
+        OrderingTerm.asc(_db.tags.normalizedName),
+      ]);
+    return query;
   }
 
-  List<VaultItem> _assembleJoinedRows(List<QueryRow> rows) {
+  List<VaultItem> _assembleJoinedRows(List<TypedResult> rows) {
     if (rows.isEmpty) {
       return const <VaultItem>[];
     }
@@ -66,42 +70,22 @@ class VaultItemRepository {
     final tagsByItem = <String, List<VaultTag>>{};
 
     for (final row in rows) {
-      final itemId = row.read<String>('id');
-      itemRowsById.putIfAbsent(
-        itemId,
-        () => VaultItemRow(
-          id: itemId,
-          itemType: row.read<String>('item_type'),
-          title: row.read<String>('title'),
-          username: row.read<String>('username'),
-          password: row.read<String>('password'),
-          urlsJson: row.read<String>('urls_json'),
-          notes: row.read<String>('notes'),
-          customFieldsJson: row.read<String>('custom_fields_json'),
-          isFavorite: row.read<bool>('is_favorite'),
-          revision: row.read<int>('revision'),
-          contentHash: row.read<String>('content_hash'),
-          updatedByDeviceId: row.read<String>('updated_by_device_id'),
-          createdAt: row.read<int>('created_at'),
-          updatedAt: row.read<int>('updated_at'),
-          trashedAt: row.readNullable<int>('trashed_at'),
-          deletedAt: null,
-        ),
-      );
+      final itemRow = row.readTable(_db.vaultItems);
+      itemRowsById.putIfAbsent(itemRow.id, () => itemRow);
 
-      final tagId = row.readNullable<String>('tag_id');
-      if (tagId != null) {
+      final tagRow = row.readTableOrNull(_db.tags);
+      if (tagRow != null) {
         tagsByItem
-            .putIfAbsent(itemId, () => <VaultTag>[])
+            .putIfAbsent(itemRow.id, () => <VaultTag>[])
             .add(
               VaultTag(
-                id: tagId,
-                name: row.read<String>('tag_name'),
+                id: tagRow.id,
+                name: tagRow.name,
                 createdAt: DateTime.fromMillisecondsSinceEpoch(
-                  row.read<int>('tag_created_at'),
+                  tagRow.createdAt,
                 ),
                 updatedAt: DateTime.fromMillisecondsSinceEpoch(
-                  row.read<int>('tag_updated_at'),
+                  tagRow.updatedAt,
                 ),
               ),
             );
@@ -197,7 +181,7 @@ class VaultItemRepository {
       }
 
       final hash = _contentHasher.compute(
-        itemType: draft.itemType,
+        itemType: existing.itemType,
         title: title,
         username: draft.username.trim(),
         password: draft.password,
@@ -214,7 +198,6 @@ class VaultItemRepository {
         _db.vaultItems,
       )..where((t) => t.id.equals(itemId))).write(
         VaultItemsCompanion(
-          itemType: Value(draft.itemType),
           title: Value(title),
           username: Value(draft.username.trim()),
           password: Value(draft.password),

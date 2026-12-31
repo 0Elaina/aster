@@ -232,6 +232,18 @@ void main() {
       ),
     );
 
+    // 活跃条目不可绕过回收站直接彻底删除
+    await expectLater(
+      lifecycleRepo.purgeItem(item1.id),
+      throwsA(
+        isA<AppException>().having(
+          (e) => e.errorCode,
+          'errorCode',
+          AppErrorCode.validationFailure,
+        ),
+      ),
+    );
+
     await lifecycleRepo.moveToTrash(item1.id);
     var visible = await itemRepo.listAllVisibleItems();
     expect(visible.firstWhere((e) => e.id == item1.id).isTrashed, isTrue);

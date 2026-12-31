@@ -101,10 +101,7 @@ class PasswordGeneratorService {
         final diversity = uniqueCount / password.length;
         final adjustedPool = uniqueCount <= 4
             ? uniqueCount.toDouble()
-            : (classPool * diversity).clamp(
-                uniqueCount.toDouble(),
-                classPool.toDouble(),
-              );
+            : math.max(uniqueCount.toDouble(), classPool * diversity);
         estimatedBits = password.length * (math.log(adjustedPool) / math.ln2);
       }
     }
@@ -183,14 +180,26 @@ class PasswordGeneratorService {
     }
     if (config.includeSymbols) {
       final cleaned = config.customSymbols.replaceAll(RegExp(r'\s+'), '');
-      if (cleaned.isNotEmpty && !_isPrintableAscii(cleaned)) {
+      if (cleaned.isEmpty) {
+        throw AppException(
+          AppErrorCode.validationFailure,
+          message: '已启用符号, 请填写可用符号或关闭符号选项',
+        );
+      }
+      if (!_isPrintableAscii(cleaned)) {
         throw AppException(
           AppErrorCode.validationFailure,
           message: '自定义符号仅支持常见英文可见字符',
         );
       }
       final pool = _deduplicateAscii(filterAmbiguous(cleaned));
-      if (pool.isNotEmpty) pools.add(pool);
+      if (pool.isEmpty) {
+        throw AppException(
+          AppErrorCode.validationFailure,
+          message: '当前符号在排除易混淆字符后为空, 请补充符号或关闭符号选项',
+        );
+      }
+      pools.add(pool);
     }
     return pools;
   }

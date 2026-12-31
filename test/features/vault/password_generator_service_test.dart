@@ -111,6 +111,24 @@ void main() {
       () => generator.generate(
         const PasswordGeneratorConfig(
           length: 12,
+          includeUppercase: true,
+          includeSymbols: true,
+          customSymbols: '   ',
+        ),
+      ),
+      throwsA(
+        isA<AppException>().having(
+          (e) => e.errorCode,
+          'errorCode',
+          AppErrorCode.validationFailure,
+        ),
+      ),
+    );
+
+    expect(
+      () => generator.generate(
+        const PasswordGeneratorConfig(
+          length: 12,
           includeUppercase: false,
           includeLowercase: false,
           includeDigits: false,
@@ -135,6 +153,9 @@ void main() {
       '!!@@!!@@!!@@!!@@!!@@',
       effectivePoolSize: 2,
     );
+    final manyNonAscii = generator.evaluateStrength(
+      '一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥天',
+    );
     final good = generator.evaluateStrength('Abcdef123456');
     final strong = generator.evaluateStrength('K9#mP2\$xL8!qR4@v');
 
@@ -142,6 +163,7 @@ void main() {
     expect(repeated.entropyBits, 0);
     expect(alternating.level, PasswordStrengthLevel.weak);
     expect(tinyPool.level, PasswordStrengthLevel.weak);
+    expect(manyNonAscii.entropyBits, greaterThan(0));
     expect(good.entropyBits, greaterThan(alternating.entropyBits));
     expect(
       strong.level == PasswordStrengthLevel.strong ||
